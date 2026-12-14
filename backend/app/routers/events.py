@@ -1,8 +1,12 @@
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.database.connection import get_db
 from app.database.models.event import Event
+from app.database.models.user import User
+from app.database.models.club import Club
 from app.schemas.event import EventCreate, EventUpdate, EventResponse
 
 
@@ -13,11 +17,37 @@ router = APIRouter(prefix="/events", tags=["Events"])
 @router.post("/", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
 def create_event(event: EventCreate, db: Session = Depends(get_db)):
 
+    # Check whether the organizer exists
+    organizer = db.query(User).filter(User.id == event.organizer_id).first()
+
+    if organizer is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Organizer not found"
+        )
+
+    # Check whether the club exists, if provided
+    if event.club_id is not None:
+        club = db.query(Club).filter(Club.id == event.club_id).first()
+
+        if club is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found"
+            )
+
     new_event = Event(**event.model_dump())
 
-    db.add(new_event)
-    db.commit()
-    db.refresh(new_event)
+    try:
+        db.add(new_event)
+        db.commit()
+        db.refresh(new_event)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Could not create event. Check the provided data."
+        )
 
     return new_event
 
@@ -26,9 +56,7 @@ def create_event(event: EventCreate, db: Session = Depends(get_db)):
 @router.get("/", response_model=list[EventResponse])
 def get_events(db: Session = Depends(get_db)):
 
-    events = db.query(Event).all()
-
-    return events
+    return db.query(Event).all()
 
 
 # GET one event by ID
@@ -46,8 +74,8 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
     return event
 
 
-# UPDATE an event
-@router.put("/{event_id}", response_model=EventResponse)
+# PARTIALLY UPDATE an event
+@router.patch("/{event_id}", response_model=EventResponse)
 def update_event(
     event_id: int,
     event_data: EventUpdate,
@@ -64,11 +92,43 @@ def update_event(
 
     update_data = event_data.model_dump(exclude_unset=True)
 
+    # Required database fields cannot be set to null
+    required_fields = {
+        "title", "description", "category",
+        "location", "date", "capacity"
+    }
+
+    for field in required_fields:
+        if field in update_data and update_data[field] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{field} cannot be null"
+            )
+
+    # Validate club ID if one is provided
+    if update_data.get("club_id") is not None:
+        club = db.query(Club).filter(
+            Club.id == update_data["club_id"]
+        ).first()
+
+        if club is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found"
+            )
+
     for key, value in update_data.items():
         setattr(event, key, value)
 
-    db.commit()
-    db.refresh(event)
+    try:
+        db.commit()
+        db.refresh(event)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Could not update event. Check the provided data."
+        )
 
     return event
 
