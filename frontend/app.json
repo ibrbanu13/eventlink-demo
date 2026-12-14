@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "EventLink",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -21,7 +21,7 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "server",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
