@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from app.routers import events, rsvps
+from app.routers import events, rsvps, users
 from sqlalchemy import text
 from app.database.connection import engine
 
@@ -7,6 +7,8 @@ app = FastAPI(title="EventLink API")
 
 app.include_router(events.router)
 app.include_router(rsvps.router)
+app.include_router(users.router)
+
 
 @app.get("/")
 def root():
