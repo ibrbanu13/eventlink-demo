@@ -1,7 +1,8 @@
-
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from datetime import datetime
+from sqlalchemy import or_
 
 from app.database.connection import get_db
 from app.database.models.event import Event
@@ -52,11 +53,66 @@ def create_event(event: EventCreate, db: Session = Depends(get_db)):
     return new_event
 
 
-# GET all events
+# GET all events with optional filtering and search
 @router.get("/", response_model=list[EventResponse])
-def get_events(db: Session = Depends(get_db)):
+def get_events(
+    category: str | None = None,
+    location: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    keyword: str | None = None,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db)
+):
+    
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="date_from cannot be later than date_to"
+        )
 
-    return db.query(Event).all()
+    query = db.query(Event)
+
+    # Filter by category (case-insensitive exact match)
+    if category:
+        query = query.filter(
+            Event.category.ilike(category)
+        )
+
+    # Filter by location (partial match)
+    if location:
+        query = query.filter(
+            Event.location.ilike(f"%{location}%")
+        )
+
+    # Filter by starting date
+    if date_from:
+        query = query.filter(Event.date >= date_from)
+
+    # Filter by ending date
+    if date_to:
+        query = query.filter(Event.date <= date_to)
+
+    # Search title and description
+    if keyword:
+        search_term = f"%{keyword}%"
+
+        query = query.filter(
+            or_(
+                Event.title.ilike(search_term),
+                Event.description.ilike(search_term)
+            )
+        )
+
+    # Sort by event date and apply pagination
+    events = query.order_by(
+        Event.date.asc(),
+        Event.id.asc()
+    ).offset(skip).limit(limit).all()
+
+    return events
+
 
 
 # GET one event by ID
