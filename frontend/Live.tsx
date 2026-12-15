@@ -10,9 +10,9 @@ import {
   ActivityIndicator,
   Keyboard,
 } from "react-native";
-import { api, CampusEvent, RSVP } from "./events";
-type User = { id: number; name: string; role: string };
-type Club = { id: number; name: string; owner_id: number };
+import { client, loadEvents, ApiError } from "./api";
+import type { Session, Club, CampusEvent, RSVP } from "./events";
+import Account from "./Account";
 const navy = "#173E56",
   sea = "#006D74",
   blue = "#336178",
@@ -30,33 +30,6 @@ const local = (d: Date) =>
     .toISOString()
     .slice(0, 16)
     .replace("T", " ");
-async function request<T>(
-  path: string,
-  method = "GET",
-  data?: unknown,
-): Promise<T> {
-  const abort = new AbortController(),
-    timer = setTimeout(() => abort.abort(), 12000);
-  try {
-    const response = await fetch(api + path, {
-      method,
-      signal: abort.signal,
-      headers: data ? { "Content-Type": "application/json" } : {},
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    if (response.status === 204) return undefined as T;
-    const result = await response.json();
-    if (!response.ok)
-      throw Error(
-        typeof result.detail === "string"
-          ? result.detail
-          : result.detail?.[0]?.msg || "Please check the form.",
-      );
-    return result;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 const blank = () => ({
   title: "",
   category: "",
@@ -67,13 +40,38 @@ const blank = () => ({
   club_id: "",
 });
 export default function Live() {
+  const [session, setSession] = useState<Session>();
+  return (
+    <Workspace
+      key={session?.user.id || 0}
+      session={session}
+      change={setSession}
+    />
+  );
+}
+function Workspace({
+  session,
+  change,
+}: {
+  session?: Session;
+  change: (value?: Session) => void;
+}) {
+  const user = session?.user,
+    uid = user?.id || 0,
+    host = user?.role === "organizer",
+    admin = user?.role === "admin",
+    student = user?.role === "student";
+  const request = client(session?.access_token);
   const [events, setEvents] = useState<CampusEvent[]>([]),
-    [users, setUsers] = useState<User[]>([]),
     [clubs, setClubs] = useState<Club[]>([]),
     [rows, setRows] = useState<RSVP[]>([]);
-  const [uid, select] = useState(0),
-    [page, go] = useState("Discover"),
+  const [page, go] = useState("Discover"),
     [id, pick] = useState(0);
+  const [attendees, setAttendees] = useState<string[]>([]),
+    [suggestions, suggest] = useState<number[]>([]),
+    [question, askAI] = useState(""),
+    [answer, reply] = useState("");
+  const [loaded, ready] = useState(false);
   const [q, search] = useState(""),
     [cat, category] = useState("All"),
     [cid, club] = useState(0),
@@ -83,22 +81,15 @@ export default function Live() {
     [confirm, ask] = useState(false);
   const [form, edit] = useState(blank),
     [editing, setEditing] = useState(false),
-    [name, setName] = useState(""),
-    [email, setEmail] = useState(""),
-    [password, setPass] = useState(""),
     [clubName, setClub] = useState("");
-  const user = users.find((u) => u.id === uid),
-    host = user?.role === "organizer" || user?.role === "admin";
   const active = events.find((e) => e.id === id);
   const ticket = (e: CampusEvent) =>
     rows.find(
       (r) =>
         r.user_id === uid && r.event_id === e.id && r.status === "confirmed",
     );
-  const reservations = (e: CampusEvent) =>
-    rows.filter((r) => r.event_id === e.id && r.status === "confirmed");
-  const seats = (e: CampusEvent) =>
-    Math.max(0, e.capacity - reservations(e).length);
+  const count = (e: CampusEvent) => e.confirmed_count ?? 0;
+  const seats = (e: CampusEvent) => Math.max(0, e.capacity - count(e));
   const group = (e: CampusEvent) =>
     clubs.find((c) => c.id === e.club_id)?.name || "Campus";
   function navigate(p: string) {
@@ -106,34 +97,32 @@ export default function Live() {
     pick(0);
     ask(false);
     note("");
-    setPass("");
   }
   async function refresh() {
-    const [u, c, r] = await Promise.all([
-      request<User[]>("/users/"),
+    const [all, c, r] = await Promise.all([
+      loadEvents(request),
       request<Club[]>("/clubs/"),
-      request<RSVP[]>("/rsvps/"),
+      student ? request<RSVP[]>("/rsvps/users/" + uid) : Promise.resolve([]),
     ]);
-    const all: CampusEvent[] = [];
-    while (true) {
-      const batch = await request<CampusEvent[]>(
-        "/events/?skip=" + all.length + "&limit=100",
-      );
-      all.push(
-        ...batch.map((e) => ({
-          ...e,
-          date:
-            api === "/api" && !/[Zz]|[+-]\d\d:\d\d$/.test(e.date)
-              ? e.date + "Z"
-              : e.date,
-        })),
-      );
-      if (batch.length < 100) break;
-    }
-    setUsers(u);
+    if (!Array.isArray(c) || !Array.isArray(r))
+      throw Error("Invalid data from server.");
+    if (id && !all.some((e) => e.id === id)) pick(0);
+    setEvents(all);
     setClubs(c);
     setRows(r);
-    setEvents(all);
+    ready(true);
+    if (page === "Manage" && id && all.some((e) => e.id === id))
+      await attendeesFor(id);
+  }
+  async function attendeesFor(eventId: number) {
+    const list = await request<(RSVP & { name?: string })[]>(
+      "/rsvps/events/" + eventId + "/registrations",
+    );
+    setAttendees(
+      list
+        .filter((r) => r.status === "confirmed")
+        .map((r) => r.name || "Student #" + r.user_id),
+    );
   }
   async function run(action: () => Promise<void>, success = "") {
     if (busy) return;
@@ -147,6 +136,16 @@ export default function Live() {
       await refresh();
       note(success);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        change();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        try {
+          await refresh();
+        } catch {}
+      }
+
       note(
         saved && success
           ? "Saved. Refresh to see the latest data."
@@ -241,9 +240,17 @@ export default function Live() {
     if (
       !Number.isInteger(+form.capacity) ||
       +form.capacity < 1 ||
-      (active && +form.capacity < reservations(active).length)
+      (active && +form.capacity < count(active))
     )
       throw Error("Check seat capacity against existing bookings.");
+    if (
+      form.title.length > 200 ||
+      form.category.length > 50 ||
+      form.location.length > 255
+    )
+      throw Error(
+        "Use up to 200 characters for the title, 50 for category and 255 for location.",
+      );
     const data = {
       ...form,
       capacity: +form.capacity,
@@ -257,7 +264,8 @@ export default function Live() {
   const list = events.filter((e) =>
     page === "Manage"
       ? e.organizer_id === uid
-      : Date.parse(e.date) > Date.now() &&
+      : (!e.status || e.status === "approved") &&
+        Date.parse(e.date) > Date.now() &&
         (page === "Schedule"
           ? !!ticket(e)
           : (cat === "All" || cat === e.category) &&
@@ -278,9 +286,10 @@ export default function Live() {
   const [filters, showFilters] = useState(false);
   const tabs = [
     "Discover",
-    ...(user ? ["Schedule"] : []),
+    ...(student ? ["Schedule", "For you"] : []),
+    "Clubs",
+    ...(admin ? ["Review"] : []),
     ...(host ? ["Manage"] : []),
-    "Profiles",
   ];
   const title = (v: string) => <Text style={s.title}>{v}</Text>;
   const heading = (v: string) => <Text style={s.heading}>{v}</Text>;
@@ -301,13 +310,18 @@ export default function Live() {
           Event<Text style={{ color: sea }}>Link</Text>
         </Text>
         <Pressable
+          disabled={busy}
           style={{ flexShrink: 1 }}
-          accessibilityRole="button"
           hitSlop={8}
-          onPress={() => navigate("Profiles")}
+          accessibilityRole="button"
+          onPress={() => navigate("Account")}
         >
           <Text numberOfLines={1} style={s.meta}>
-            {user ? "Demo · " + user.name : "Demo profiles"}
+            {user
+              ? user.name.toLowerCase() === user.role
+                ? user.name + " account"
+                : user.name + " · " + user.role
+              : "Sign in"}
           </Text>
         </Pressable>
         {busy ? (
@@ -328,52 +342,180 @@ export default function Live() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={s.pad}
       >
-        {page === "Profiles" ? (
+        {page === "Account" ? (
+          <Account
+            user={user}
+            onLogin={change}
+            onLogout={async () => {
+              try {
+                await request("/users/logout", "POST");
+              } catch {
+              } finally {
+                change();
+              }
+            }}
+          />
+        ) : page === "Review" && admin ? (
           <>
-            {title("Demo profiles")}
-            <Text style={s.body}>
-              Use test accounts only. Profile selection does not authenticate
-              users.
-            </Text>
-            {users.map((u) =>
-              button(
-                u.name + " · " + u.role + " #" + u.id,
-                () => {
-                  select(u.id);
-                  navigate("Discover");
-                },
-                uid === u.id,
-              ),
-            )}
-            {user &&
-              button("Browse as guest", () => {
-                select(0);
-                navigate("Discover");
-              })}
-            {heading("Register a test student")}
-            {field("Full name", name, setName)}
-            {field("Email", email, setEmail)}
-            {field("Test password (8+ characters)", password, setPass, true)}
+            {title("Review submissions")}
+            {!events.some((e) => e.status === "pending") &&
+              !clubs.some((c) => c.status === "pending") && (
+                <Text style={s.body}>No pending submissions.</Text>
+              )}
+            {[
+              ...clubs
+                .filter((c) => c.status === "pending")
+                .map((c) => ({
+                  kind: "clubs",
+                  id: c.id,
+                  label: c.name,
+                  info: c.description || "Campus club",
+                })),
+              ...events
+                .filter((e) => e.status === "pending")
+                .map((e) => ({
+                  kind: "events",
+                  id: e.id,
+                  label: e.title,
+                  info:
+                    date(e.date) + " · " + e.location + " · " + e.description,
+                })),
+            ].map((item) => (
+              <View key={item.kind + item.id} style={{ gap: 10 }}>
+                <Text style={s.meta}>
+                  {item.kind === "events" ? "Event" : "Club"}
+                </Text>
+                {heading(item.label)}
+                <Text style={s.body}>{item.info}</Text>
+                <View style={s.row}>
+                  {["Approve", "Reject"].map((action) =>
+                    button(
+                      action,
+                      () =>
+                        run(async () => {
+                          await request(
+                            "/admin/" + item.kind + "/" + item.id,
+                            "PATCH",
+                            {
+                              status:
+                                action === "Approve" ? "approved" : "rejected",
+                            },
+                          );
+                        }, "Decision saved."),
+                      action === "Approve",
+                      action === "Reject",
+                    ),
+                  )}
+                </View>
+              </View>
+            ))}
+          </>
+        ) : page === "Clubs" ? (
+          <>
+            {title("Campus clubs")}
+            {!clubs.length && <Text style={s.body}>No clubs to show yet.</Text>}
+            {clubs.map((c) => (
+              <View key={c.id} style={{ gap: 8 }}>
+                {heading(c.name)}
+                {!!c.description && <Text style={s.body}>{c.description}</Text>}
+                {student &&
+                  button(
+                    c.followed ? "Unfollow" : "Follow",
+                    () =>
+                      run(
+                        async () => {
+                          await request(
+                            "/clubs/" + c.id + "/follow",
+                            c.followed ? "DELETE" : "POST",
+                          );
+                        },
+                        c.followed
+                          ? "Unfollowed."
+                          : "Following " + c.name + ".",
+                      ),
+                    !c.followed,
+                  )}
+                {host && c.owner_id === uid && (
+                  <Text style={s.meta}>{c.status}</Text>
+                )}
+                {(!c.status || c.status === "approved") &&
+                  button("View events", () => {
+                    search("");
+                    category("All");
+                    filter("");
+                    club(c.id);
+                    showFilters(true);
+                    navigate("Discover");
+                  })}
+              </View>
+            ))}
+          </>
+        ) : page === "For you" && student ? (
+          <>
+            {title("For you")}
+            {heading("Based on your RSVPs")}
             {button(
-              "Register student",
+              "Find recommendations",
               () =>
                 run(async () => {
-                  if (!name.trim() || password.length < 8)
+                  suggest([]);
+                  const picks = await request<number[]>("/ai/recommendations");
+                  if (!Array.isArray(picks))
                     throw Error(
-                      "Enter a name and at least 8 password characters.",
+                      "Recommendations unavailable. Browse Discover instead.",
                     );
-                  const u = await request<User>("/users/", "POST", {
-                    name: name.trim(),
-                    email: email.trim(),
-                    password,
-                  });
-                  select(u.id);
-                  setName("");
-                  setEmail("");
-                  navigate("Discover");
-                }, "Student registered."),
+                  const valid = events.filter(
+                    (e) =>
+                      picks.includes(e.id) &&
+                      !ticket(e) &&
+                      seats(e) > 0 &&
+                      Date.parse(e.date) > Date.now(),
+                  );
+                  suggest(valid.map((e) => e.id));
+                  if (!valid.length)
+                    throw Error(
+                      "No new matches yet. Browse Discover for upcoming events.",
+                    );
+                }),
               true,
             )}
+            {events
+              .filter(
+                (e) => suggestions.includes(e.id) && !ticket(e) && seats(e) > 0,
+              )
+              .map((e) =>
+                button(e.title, () => {
+                  navigate("Discover");
+                  pick(e.id);
+                }),
+              )}
+            {heading("Ask about events")}
+            {field("What is happening this week?", question, askAI)}
+            {button(
+              "Ask assistant",
+              () =>
+                run(async () => {
+                  reply("");
+                  if (!question.trim() || question.length > 500)
+                    throw Error("Enter a question up to 500 characters.");
+                  const data = await request<{ answer: string }>(
+                    "/ai/chat",
+                    "POST",
+                    { question: question.trim() },
+                  );
+                  if (
+                    typeof data.answer !== "string" ||
+                    !data.answer.trim() ||
+                    data.answer.length > 4000
+                  )
+                    throw Error(
+                      "No answer available. Browse Discover instead.",
+                    );
+                  reply(data.answer);
+                }),
+              true,
+            )}
+            {!!answer && <Text style={s.body}>{answer}</Text>}
           </>
         ) : page === "Event editor" && host ? (
           <>
@@ -405,7 +547,10 @@ export default function Live() {
               ),
               ...clubs
                 .filter(
-                  (c) => c.owner_id === uid || String(c.id) === form.club_id,
+                  (c) =>
+                    (c.owner_id === uid &&
+                      (!c.status || c.status === "approved")) ||
+                    String(c.id) === form.club_id,
                 )
                 .map((c) =>
                   button(
@@ -415,7 +560,11 @@ export default function Live() {
                   ),
                 ),
             ])}
-            {button("Save event", () => run(save, "Event saved."), true)}
+            {button(
+              "Save event",
+              () => run(save, "Event saved. Check its review status."),
+              true,
+            )}
             {button("Cancel", () => navigate("Manage"))}
           </>
         ) : active ? (
@@ -435,14 +584,19 @@ export default function Live() {
             )}
             <Text style={s.body}>{active.description}</Text>
             <Text style={s.meta}>
-              {reservations(active).length} of {active.capacity} seats reserved
+              {active.confirmed_count == null
+                ? "Capacity: " + active.capacity
+                : count(active) + " of " + active.capacity + " seats reserved"}
             </Text>
             {page === "Manage" && host && active.organizer_id === uid ? (
               <>
                 {heading("Attendees")}
-                {reservations(active).map((r) => (
-                  <Text key={r.id} style={s.body}>
-                    {users.find((u) => u.id === r.user_id)?.name || "Student"}
+                {!attendees.length && (
+                  <Text style={s.body}>No confirmed attendees.</Text>
+                )}
+                {attendees.map((name, i) => (
+                  <Text key={i} style={s.body}>
+                    {name}
                   </Text>
                 ))}
                 {button("Edit event", () => start(active), true)}
@@ -466,11 +620,19 @@ export default function Live() {
                 )}
               </>
             ) : !user ? (
-              button("Choose a test profile", () => navigate("Profiles"), true)
-            ) : ticket(active) ? (
+              button("Sign in to reserve", () => navigate("Account"), true)
+            ) : !student ? null : ticket(active) ? (
               button("Cancel RSVP", () =>
                 run(async () => {
-                  await request("/rsvps/" + ticket(active)!.id, "DELETE");
+                  const result = await request<RSVP>(
+                    "/rsvps/" + ticket(active)!.id,
+                    "DELETE",
+                  );
+                  if (
+                    result.status !== "cancelled" ||
+                    result.id !== ticket(active)!.id
+                  )
+                    throw Error("Cancellation unconfirmed. Refresh to check.");
                 }, "Reservation cancelled."),
               )
             ) : seats(active) ? (
@@ -478,9 +640,18 @@ export default function Live() {
                 "Reserve a seat",
                 () =>
                   run(async () => {
-                    await request("/rsvps/events/" + id, "POST", {
-                      user_id: uid,
-                    });
+                    const result = await request<RSVP>(
+                      "/rsvps/events/" + id,
+                      "POST",
+                      { user_id: uid },
+                    );
+                    if (
+                      !result?.id ||
+                      result.status !== "confirmed" ||
+                      result.user_id !== uid ||
+                      result.event_id !== id
+                    )
+                      throw Error("Booking unconfirmed. Refresh to check.");
                   }, "Seat reserved. Check your schedule."),
                 true,
               )
@@ -533,7 +704,7 @@ export default function Live() {
             {page === "Manage" &&
               host &&
               button("Create event", () => start(), true)}
-            {!busy && !list.length && (
+            {loaded && !busy && !list.length && (
               <Text style={s.body}>
                 {page === "Schedule"
                   ? "Your upcoming reservations will appear here."
@@ -547,8 +718,10 @@ export default function Live() {
                   accessibilityRole="button"
                   disabled={busy}
                   onPress={() => {
+                    setAttendees([]);
                     pick(e.id);
                     note("");
+                    if (page === "Manage") run(() => attendeesFor(e.id));
                   }}
                 >
                   {i === 0 && page === "Discover" ? (
@@ -608,6 +781,9 @@ export default function Live() {
                       <View style={{ flex: 1, gap: 4 }}>
                         <Text style={s.meta}>
                           {group(e)} ·{" "}
+                          {page === "Manage" && e.status
+                            ? e.status + " · "
+                            : ""}{" "}
                           {ticket(e)
                             ? "Reserved"
                             : seats(e)
@@ -630,7 +806,8 @@ export default function Live() {
                 {field("Club name", clubName, setClub)}
                 {button("Save club", () =>
                   run(async () => {
-                    if (!clubName.trim()) throw Error("Enter a club name.");
+                    if (!clubName.trim() || clubName.trim().length > 100)
+                      throw Error("Enter a club name up to 100 characters.");
                     await request("/clubs/", "POST", {
                       name: clubName.trim(),
                       owner_id: uid,

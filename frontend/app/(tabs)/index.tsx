@@ -1,9 +1,7 @@
 import Live from "../../Live";
-import { api } from "../../events";
 import { Platform, View } from "react-native";
 import React from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Campus from "../../Campus";
 export default function Home() {
   const web = Platform.OS === "web";
   return (
@@ -19,7 +17,7 @@ export default function Home() {
           backgroundColor: "#F8FCFD",
         }}
       >
-        {api ? <Live /> : <Campus />}
+        <Live />
       </View>
     </SafeAreaView>
   );
