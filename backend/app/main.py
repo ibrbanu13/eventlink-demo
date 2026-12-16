@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from app.routers import events, rsvps, users, clubs
+from app.routers import events, rsvps, users, clubs, ai
 from sqlalchemy import text
 from app.database.connection import engine
 
@@ -9,6 +9,7 @@ app.include_router(events.router)
 app.include_router(rsvps.router)
 app.include_router(users.router)
 app.include_router(clubs.router)
+app.include_router(ai.router)
 
 
 @app.get("/")
