@@ -9,35 +9,29 @@ from app.database.models.event import Event
 from app.database.models.user import User
 from app.database.models.club import Club
 from app.schemas.event import EventCreate, EventUpdate, EventResponse
+from app.security import require_role
 
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
 
+
 # CREATE an event
 @router.post("/", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
-def create_event(event: EventCreate, db: Session = Depends(get_db)):
-
-    # Check whether the organizer exists
-    organizer = db.query(User).filter(User.id == event.organizer_id).first()
-
-    if organizer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Organizer not found"
-        )
-
-    # Check whether the club exists, if provided
+def create_event(
+    event: EventCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("organizer", "admin"))
+):
     if event.club_id is not None:
         club = db.query(Club).filter(Club.id == event.club_id).first()
-
         if club is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Club not found"
-            )
+            raise HTTPException(status_code=404, detail="Club not found")
 
-    new_event = Event(**event.model_dump())
+    event_data = event.model_dump()
+    event_data["organizer_id"] = current_user.id
+
+    new_event = Event(**event_data)
 
     try:
         db.add(new_event)
@@ -46,7 +40,7 @@ def create_event(event: EventCreate, db: Session = Depends(get_db)):
     except IntegrityError:
         db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=400,
             detail="Could not create event. Check the provided data."
         )
 
@@ -130,12 +124,14 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
     return event
 
 
+
 # PARTIALLY UPDATE an event
 @router.patch("/{event_id}", response_model=EventResponse)
 def update_event(
     event_id: int,
     event_data: EventUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("organizer", "admin"))
 ):
 
     event = db.query(Event).filter(Event.id == event_id).first()
@@ -146,7 +142,21 @@ def update_event(
             detail="Event not found"
         )
 
+    # Only the event owner or an admin can update it
+    if event.organizer_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only update your own events"
+        )
+
     update_data = event_data.model_dump(exclude_unset=True)
+
+    # Prevent changing event ownership through this endpoint
+    if "organizer_id" in update_data:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Event ownership cannot be changed"
+        )
 
     # Required database fields cannot be set to null
     required_fields = {
@@ -179,6 +189,7 @@ def update_event(
     try:
         db.commit()
         db.refresh(event)
+
     except IntegrityError:
         db.rollback()
         raise HTTPException(
@@ -189,9 +200,14 @@ def update_event(
     return event
 
 
+
 # DELETE an event
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_event(event_id: int, db: Session = Depends(get_db)):
+def delete_event(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("organizer", "admin"))
+):
 
     event = db.query(Event).filter(Event.id == event_id).first()
 
@@ -199,6 +215,13 @@ def delete_event(event_id: int, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Event not found"
+        )
+
+    # Only the event owner or an admin can delete it
+    if event.organizer_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only delete your own events"
         )
 
     db.delete(event)

@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field
 class ClubCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: str | None = None
-    owner_id: int
 
 
 class ClubUpdate(BaseModel):

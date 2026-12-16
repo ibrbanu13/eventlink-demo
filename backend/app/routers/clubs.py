@@ -7,6 +7,7 @@ from app.database.models.club import Club
 from app.database.models.user import User
 from app.database.models.event import Event
 from app.schemas.club import ClubCreate, ClubUpdate, ClubResponse
+from app.security import require_role
 
 
 router = APIRouter(prefix="/clubs", tags=["Clubs"])
@@ -18,20 +19,11 @@ router = APIRouter(prefix="/clubs", tags=["Clubs"])
     response_model=ClubResponse,
     status_code=status.HTTP_201_CREATED
 )
-def create_club(club_data: ClubCreate, db: Session = Depends(get_db)):
-
-    # Check whether the owner exists
-    owner = db.query(User).filter(
-        User.id == club_data.owner_id
-    ).first()
-
-    if owner is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Club owner not found"
-        )
-
-    # Check for duplicate club names
+def create_club(
+    club_data: ClubCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("organizer", "admin"))
+):
     existing_club = db.query(Club).filter(
         Club.name == club_data.name
     ).first()
@@ -42,7 +34,10 @@ def create_club(club_data: ClubCreate, db: Session = Depends(get_db)):
             detail="A club with this name already exists"
         )
 
-    new_club = Club(**club_data.model_dump())
+    new_club = Club(
+        **club_data.model_dump(),
+        owner_id=current_user.id
+    )
 
     try:
         db.add(new_club)
@@ -84,9 +79,9 @@ def get_club(club_id: int, db: Session = Depends(get_db)):
 def update_club(
     club_id: int,
     club_data: ClubUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("organizer", "admin"))
 ):
-
     club = db.query(Club).filter(Club.id == club_id).first()
 
     if club is None:
@@ -95,16 +90,21 @@ def update_club(
             detail="Club not found"
         )
 
+    # Only the owner or an admin can update the club
+    if club.owner_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only update your own clubs"
+        )
+
     update_data = club_data.model_dump(exclude_unset=True)
 
-    # The club name cannot be null
     if "name" in update_data and update_data["name"] is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Club name cannot be null"
         )
 
-    # Check whether the new name belongs to another club
     if "name" in update_data:
         existing_club = db.query(Club).filter(
             Club.name == update_data["name"],
@@ -135,8 +135,11 @@ def update_club(
 
 # DELETE a club
 @router.delete("/{club_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_club(club_id: int, db: Session = Depends(get_db)):
-
+def delete_club(
+    club_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("organizer", "admin"))
+):
     club = db.query(Club).filter(Club.id == club_id).first()
 
     if club is None:
@@ -145,7 +148,13 @@ def delete_club(club_id: int, db: Session = Depends(get_db)):
             detail="Club not found"
         )
 
-    # Prevent deletion if events are associated with this club
+    # Only the owner or an admin can delete the club
+    if club.owner_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only delete your own clubs"
+        )
+
     associated_events = db.query(Event).filter(
         Event.club_id == club_id
     ).count()

@@ -11,7 +11,6 @@ class EventCreate(BaseModel):
     location: str = Field(min_length=1, max_length=255)
     date: datetime
     capacity: int = Field(gt=0)
-    organizer_id: int
     club_id: int | None = None
 
 
