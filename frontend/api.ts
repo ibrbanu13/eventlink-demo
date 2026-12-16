@@ -42,7 +42,7 @@ export function client(token?: string) {
       if (!res.ok) {
         const detail = json?.detail;
         if (
-          path === "/users/login" &&
+          path === "/auth/login" &&
           [404, 405, 422].includes(res.status) &&
           typeof detail !== "string"
         )
@@ -50,7 +50,7 @@ export function client(token?: string) {
             "This server has no compatible login route. Check the API setup.",
             res.status,
           );
-        if ([404, 405].includes(res.status) && path === "/users/login")
+        if ([404, 405].includes(res.status) && path === "/auth/login")
           throw new ApiError(
             "Login is unavailable on this server. Check the API setup.",
             res.status,
@@ -82,17 +82,19 @@ export function client(token?: string) {
   };
 }
 export async function login(email: string, password: string) {
-  const result = await client()<Session>("/users/login", "POST", {
+  const result = await client()<Pick<Session, "access_token">>("/auth/login", "POST", {
     email,
     password,
   });
+  if (typeof result?.access_token !== "string" || !result.access_token)
+    throw Error("Login did not return an access token.");
+  const user = await client(result.access_token)<Session["user"]>("/auth/me");
   if (
-    !result?.access_token ||
-    !result.user?.id ||
-    !["student", "organizer", "admin"].includes(result.user.role)
+    !user?.id ||
+    !["student", "organizer", "admin"].includes(user.role)
   )
     throw Error("Login did not return a valid account.");
-  return result;
+  return { access_token: result.access_token, user };
 }
 export async function loadEvents(request: ReturnType<typeof client>) {
   const events: CampusEvent[] = [];

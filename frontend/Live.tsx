@@ -346,14 +346,7 @@ function Workspace({
           <Account
             user={user}
             onLogin={change}
-            onLogout={async () => {
-              try {
-                await request("/users/logout", "POST");
-              } catch {
-              } finally {
-                change();
-              }
-            }}
+            onLogout={() => change()}
           />
         ) : page === "Review" && admin ? (
           <>
