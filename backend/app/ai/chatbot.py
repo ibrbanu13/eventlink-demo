@@ -5,10 +5,10 @@ import requests
 from pathlib import Path
 from dotenv import load_dotenv
 
-from backend.app.monitoring.metrics import metrics
-from backend.app.monitoring.logger import get_logger
+from app.monitoring.metrics import metrics
+from app.monitoring.logger import get_logger
 
-BASE_DIR = Path(__file__).resolve().parents[3]
+BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
