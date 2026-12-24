@@ -11,8 +11,9 @@ import {
   Keyboard,
 } from "react-native";
 import { client, loadEvents, ApiError } from "./api";
-import type { Session, Club, CampusEvent, RSVP } from "./events";
+import type { Session, Club, CampusEvent, RSVP, OrganizerApplication } from "./events";
 import Account from "./Account";
+
 const navy = "#173E56",
   sea = "#006D74",
   blue = "#336178",
@@ -57,14 +58,19 @@ function Workspace({
   change: (value?: Session) => void;
 }) {
   const user = session?.user,
-    uid = user?.id || 0,
-    host = user?.role === "organizer",
-    admin = user?.role === "admin",
-    student = user?.role === "student";
+  uid = user?.id || 0,
+  host = user?.role === "organizer",
+  admin = user?.role === "admin",
+  student = user?.role === "student",
+  canManage = host || admin;
+
   const request = client(session?.access_token);
   const [events, setEvents] = useState<CampusEvent[]>([]),
     [clubs, setClubs] = useState<Club[]>([]),
-    [rows, setRows] = useState<RSVP[]>([]);
+    [rows, setRows] = useState<RSVP[]>([]),
+    [organizerApplications, setOrganizerApplications] =
+    useState<OrganizerApplication[]>([]);
+  const [reviewUnavailable, setReviewUnavailable] = useState(false);
   const [page, go] = useState("Discover"),
     [id, pick] = useState(0);
   const [attendees, setAttendees] = useState<string[]>([]),
@@ -82,6 +88,9 @@ function Workspace({
   const [form, edit] = useState(blank),
     [editing, setEditing] = useState(false),
     [clubName, setClub] = useState("");
+  const [newClubName, setNewClubName] = useState("");
+  const [editingClubId, setEditingClubId] = useState<number | null>(null);
+  const [clubDescription, setClubDescription] = useState("");
   const active = events.find((e) => e.id === id);
   const ticket = (e: CampusEvent) =>
     rows.find(
@@ -99,25 +108,46 @@ function Workspace({
     note("");
   }
   async function refresh() {
-    const [all, c, r] = await Promise.all([
+    const [all, c, r, applications] = await Promise.all([
       loadEvents(request),
       request<Club[]>("/clubs/"),
       student ? request<RSVP[]>("/rsvps/users/" + uid) : Promise.resolve([]),
+      admin
+        ? request<OrganizerApplication[]>("/users/organizer-applications")
+            .catch((err) => {
+              if (err instanceof ApiError && [404, 405, 422].includes(err.status)) return null;
+              throw err;
+            })
+        : Promise.resolve([]),
     ]);
-    if (!Array.isArray(c) || !Array.isArray(r))
+
+    if (
+      !Array.isArray(c) ||
+      !Array.isArray(r) ||
+      (applications !== null && !Array.isArray(applications))
+    ) {
       throw Error("Invalid data from server.");
+    }
+
     if (id && !all.some((e) => e.id === id)) pick(0);
+
     setEvents(all);
     setClubs(c);
     setRows(r);
+    setReviewUnavailable(applications === null);
+    setOrganizerApplications(applications ?? []);
+
     ready(true);
+
     if (page === "Manage" && id && all.some((e) => e.id === id))
       await attendeesFor(id);
   }
+
   async function attendeesFor(eventId: number) {
     const list = await request<(RSVP & { name?: string })[]>(
       "/rsvps/events/" + eventId + "/registrations",
     );
+
     setAttendees(
       list
         .filter((r) => r.status === "confirmed")
@@ -258,12 +288,11 @@ function Workspace({
       club_id: Number(form.club_id) || null,
     };
     if (editing) await request("/events/" + id, "PATCH", data);
-    else await request("/events/", "POST", { ...data, organizer_id: uid });
+    else await request("/events/", "POST", data);
     navigate("Manage");
   }
   const list = events.filter((e) =>
-    page === "Manage"
-      ? e.organizer_id === uid
+    page === "Manage" ? admin || (host && e.organizer_id === uid)
       : (!e.status || e.status === "approved") &&
         Date.parse(e.date) > Date.now() &&
         (page === "Schedule"
@@ -289,7 +318,7 @@ function Workspace({
     ...(student ? ["Schedule", "For you"] : []),
     "Clubs",
     ...(admin ? ["Review"] : []),
-    ...(host ? ["Manage"] : []),
+    ...(canManage ? ["Manage"] : []),
   ];
   const title = (v: string) => <Text style={s.title}>{v}</Text>;
   const heading = (v: string) => <Text style={s.heading}>{v}</Text>;
@@ -351,9 +380,57 @@ function Workspace({
         ) : page === "Review" && admin ? (
           <>
             {title("Review submissions")}
-            {!events.some((e) => e.status === "pending") &&
-              !clubs.some((c) => c.status === "pending") && (
+            {reviewUnavailable && (
+              <Text style={s.body}>Organizer review is unavailable on this server.</Text>
+            )}
+            {!reviewUnavailable && !events.some((e) => e.status === "pending") &&
+              !clubs.some((c) => c.status === "pending") &&
+              organizerApplications.length === 0 && (
                 <Text style={s.body}>No pending submissions.</Text>
+              )}
+              {organizerApplications.length > 0 && (
+                <>
+                  {heading("Organizer applications")}
+
+                  {organizerApplications.map((application) => (
+                    <View key={application.id} style={{ gap: 10 }}>
+                      {heading(application.name)}
+
+                      <Text style={s.body}>{application.email}</Text>
+
+                      <Text style={s.meta}>Pending organizer application</Text>
+
+                      <View style={s.row}>
+                        {button(
+                          "Approve",
+                          () =>
+                            run(async () => {
+                              await request(
+                                "/users/organizer-applications/" + application.id,
+                                "PATCH",
+                                { decision: "approved" }
+                              );
+                            }, "Organizer application approved."),
+                          true
+                        )}
+
+                        {button(
+                          "Reject",
+                          () =>
+                            run(async () => {
+                              await request(
+                                "/users/organizer-applications/" + application.id,
+                                "PATCH",
+                                { decision: "rejected" }
+                              );
+                            }, "Organizer application rejected."),
+                          false,
+                          true
+                        )}
+                      </View>
+                    </View>
+                  ))}
+                </>
               )}
             {[
               ...clubs
@@ -411,7 +488,30 @@ function Workspace({
               <View key={c.id} style={{ gap: 8 }}>
                 {heading(c.name)}
                 {!!c.description && <Text style={s.body}>{c.description}</Text>}
-                {student &&
+                {(admin || (host && c.owner_id === uid)) && (
+                  <>
+                    {button("Edit club", () => {
+                      setEditingClubId(c.id);
+                      setClub(c.name);
+                      setClubDescription(c.description || "");
+                    })}
+                    {button(
+                      "Delete club",
+                      () =>
+                        run(async () => {
+                          await request("/clubs/" + c.id, "DELETE");
+                          if (editingClubId === c.id) {
+                            setEditingClubId(null);
+                            setClub("");
+                            setClubDescription("");
+                          }
+                        }, "Club deleted."),
+                      false,
+                      true
+                    )}
+                  </>
+                )}
+                {student && typeof c.followed === "boolean" &&
                   button(
                     c.followed ? "Unfollow" : "Follow",
                     () =>
@@ -428,6 +528,45 @@ function Workspace({
                       ),
                     !c.followed,
                   )}
+                {editingClubId === c.id && (
+                  <>
+                    {heading("Edit club")}
+
+                    {field("Club name", clubName, setClub)}
+
+                    {field(
+                      "Club description",
+                      clubDescription,
+                      setClubDescription
+                    )}
+
+                    {button("Save changes", () =>
+                      run(async () => {
+                        if (!clubName.trim())
+                          throw Error("Club name is required.");
+
+                        await request(
+                          "/clubs/" + editingClubId,
+                          "PUT",
+                          {
+                            name: clubName.trim(),
+                            description: clubDescription.trim() || null
+                          }
+                        );
+
+                        setEditingClubId(null);
+                        setClub("");
+                        setClubDescription("");
+                      }, "Club updated.")
+                    , true)}
+
+                    {button("Cancel", () => {
+                      setEditingClubId(null);
+                      setClub("");
+                      setClubDescription("");
+                    })}
+                  </>
+                )}
                 {host && c.owner_id === uid && (
                   <Text style={s.meta}>{c.status}</Text>
                 )}
@@ -452,14 +591,14 @@ function Workspace({
               () =>
                 run(async () => {
                   suggest([]);
-                  const picks = await request<number[]>("/ai/recommendations");
+                  const picks = await request<CampusEvent[]>("/ai/recommendations/" + uid);
                   if (!Array.isArray(picks))
                     throw Error(
                       "Recommendations unavailable. Browse Discover instead.",
                     );
                   const valid = events.filter(
                     (e) =>
-                      picks.includes(e.id) &&
+                      picks.some((pick) => pick.id === e.id) &&
                       !ticket(e) &&
                       seats(e) > 0 &&
                       Date.parse(e.date) > Date.now(),
@@ -510,7 +649,7 @@ function Workspace({
             )}
             {!!answer && <Text style={s.body}>{answer}</Text>}
           </>
-        ) : page === "Event editor" && host ? (
+        ) : page === "Event editor" && canManage ? (
           <>
             {title(editing ? "Edit event" : "New event")}
             {(
@@ -581,7 +720,7 @@ function Workspace({
                 ? "Capacity: " + active.capacity
                 : count(active) + " of " + active.capacity + " seats reserved"}
             </Text>
-            {page === "Manage" && host && active.organizer_id === uid ? (
+            {page === "Manage" && (admin || (host && active.organizer_id === uid)) ? (
               <>
                 {heading("Attendees")}
                 {!attendees.length && (
@@ -695,7 +834,7 @@ function Workspace({
               </>
             )}
             {page === "Manage" &&
-              host &&
+              canManage &&
               button("Create event", () => start(), true)}
             {loaded && !busy && !list.length && (
               <Text style={s.body}>
@@ -793,19 +932,18 @@ function Workspace({
                 </Pressable>
               </React.Fragment>
             ))}
-            {page === "Manage" && host && (
+            {page === "Manage" && canManage && (
               <>
                 {heading("Create a club")}
-                {field("Club name", clubName, setClub)}
+                {field("Club name", newClubName, setClub)}
                 {button("Save club", () =>
                   run(async () => {
-                    if (!clubName.trim() || clubName.trim().length > 100)
+                    if (!newClubName.trim() || newClubName.trim().length > 100)
                       throw Error("Enter a club name up to 100 characters.");
                     await request("/clubs/", "POST", {
-                      name: clubName.trim(),
-                      owner_id: uid,
+                      name: newClubName.trim(),
                     });
-                    setClub("");
+                    setNewClubName("");
                   }, "Club created."),
                 )}
               </>

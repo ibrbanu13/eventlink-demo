@@ -33,3 +33,11 @@ export type Club = {
   description?: string;
 };
 export type Session = { access_token: string; user: User };
+
+export type OrganizerApplication = {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  organizer_application_status: "pending" | "approved" | "rejected" | null;
+};

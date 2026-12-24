@@ -12,6 +12,7 @@ export default function Account({
   onLogout: () => void;
 }) {
   const [register, toggle] = useState(false),
+    [accountType, setAccountType] = useState<"student" | "organizer">("student"),
     [name, setName] = useState(""),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
@@ -28,15 +29,29 @@ export default function Account({
     note("");
     try {
       if (register) {
+        if (accountType === "organizer") {
+          const spec = await client()<{
+            components?: { schemas?: { UserCreate?: { properties?: Record<string, unknown> } } };
+            paths?: Record<string, unknown>;
+          }>("/openapi.json");
+          if (!spec.components?.schemas?.UserCreate?.properties?.account_type &&
+              !spec.paths?.["/users/organizer-applications"])
+            throw Error("Organizer applications are unavailable on this server. No account was created.");
+        }
         const u = await client()<User>("/users/", "POST", {
           name: name.trim(),
           email: mail,
           password,
+          account_type: accountType,
         });
         if (!u?.id) throw Error("The server did not confirm registration.");
         toggle(false);
         setPassword("");
-        note("Student account created. Sign in to reserve a seat.");
+        note(
+          accountType === "organizer"
+          ? "Organizer application submitted! You can sign in as a student while waiting for admin approval."
+          : "Student account created. Sign in to reserve a seat."
+        );
       } else onLogin(await login(mail, password));
     } catch (e) {
       note(e instanceof Error ? e.message : "Please try again.");
@@ -77,7 +92,7 @@ export default function Account({
       </Text>
       <Text style={s.caption}>
         {register
-          ? "Create a student account with your university email."
+          ? "Create an account with your university email."
           : "Sign in to access your campus account."}
       </Text>
       {register && (
@@ -90,6 +105,35 @@ export default function Account({
             onChangeText={setName}
             maxLength={100}
           />
+          <Text style={s.label}>Account type</Text>
+
+            <View style={s.typeOptions}>
+              <Pressable
+                onPress={() => setAccountType("student")}
+                style={[
+                  s.typeOption,
+                  accountType === "student" && s.typeSelected,
+                ]}
+              >
+                <Text style={s.typeText}>Student</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setAccountType("organizer")}
+                style={[
+                  s.typeOption,
+                  accountType === "organizer" && s.typeSelected,
+                ]}
+              >
+                <Text style={s.typeText}>Organizer</Text>
+              </Pressable>
+            </View>
+
+            <Text style={s.caption}>
+              {accountType === "organizer"
+                ? "Organizer accounts require admin approval before organizer permissions are granted."
+                : "Create a student account to discover events and reserve seats."}
+            </Text>
         </>
       )}
       <Text style={s.label}>Email</Text>
@@ -118,11 +162,15 @@ export default function Account({
         </Text>
       )}
       {button(
-        busy ? "Please wait…" : register ? "Register student" : "Sign in",
+        busy ? "Please wait…" :
+        register
+          ? accountType === "organizer"
+            ? "Apply as organizer" : "Register student"
+         : "Sign in",
         submit,
       )}
       {button(
-        register ? "Back to sign in" : "Create student account",
+        register ? "Back to sign in" : "Create new account",
         () => {
           toggle(!register);
           setPassword("");
@@ -153,5 +201,27 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 24,
+  },
+  typeOptions: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  typeOption: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#CADFE8",
+    backgroundColor: "white",
+    alignItems: "center",
+  },
+  typeSelected: {
+    backgroundColor: "#E1F2F6",
+    borderColor: "#173E56",
+    borderWidth: 2,
+  },
+  typeText: {
+    color: "#173E56",
+    fontWeight: "700",
   },
 });
