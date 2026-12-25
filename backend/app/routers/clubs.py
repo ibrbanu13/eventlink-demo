@@ -7,7 +7,7 @@ from app.database.models.club import Club
 from app.database.models.user import User
 from app.database.models.event import Event
 from app.schemas.club import ClubCreate, ClubUpdate, ClubResponse
-from app.security import require_role
+from app.security import require_role, get_current_user
 
 
 router = APIRouter(prefix="/clubs", tags=["Clubs"])
@@ -149,10 +149,16 @@ def delete_club(
         )
 
     # Only the owner or an admin can delete the club
-    if club.owner_id != current_user.id and current_user.role != "admin":
+    if (
+        current_user.role != "admin"
+        and (
+            current_user.role != "organizer"
+            or club.owner_id != current_user.id
+        )
+    ):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You can only delete your own clubs"
+            status_code=403,
+            detail="You do not have permission to delete this club"
         )
 
     associated_events = db.query(Event).filter(
@@ -167,3 +173,65 @@ def delete_club(
 
     db.delete(club)
     db.commit()
+
+# FOLLOW a club
+@router.post("/{club_id}/follow", status_code=status.HTTP_200_OK)
+def follow_club(
+    club_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    club = db.query(Club).filter(Club.id == club_id).first()
+
+    if club is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Club not found"
+        )
+
+    if club in current_user.followed_clubs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You are already following this club"
+        )
+
+    current_user.followed_clubs.append(club)
+    db.commit()
+
+    return {"message": "Successfully followed club"}
+
+
+# UNFOLLOW a club
+@router.delete("/{club_id}/follow", status_code=status.HTTP_200_OK)
+def unfollow_club(
+    club_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    club = db.query(Club).filter(Club.id == club_id).first()
+
+    if club is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Club not found"
+        )
+
+    if club not in current_user.followed_clubs:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="You are not following this club"
+        )
+
+    current_user.followed_clubs.remove(club)
+    db.commit()
+
+    return {"message": "Successfully unfollowed club"}
+
+
+# GET clubs followed by the current user
+@router.get("/me/following", response_model=list[ClubResponse])
+def get_followed_clubs(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return current_user.followed_clubs
