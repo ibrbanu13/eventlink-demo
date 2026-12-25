@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.app.monitoring.metrics import MonitoringMetrics
+from backend.app.monitoring import alerts
 
 
 class MonitoringMetricsTests(unittest.TestCase):
@@ -32,6 +33,46 @@ class MonitoringMetricsTests(unittest.TestCase):
             self.metrics.get_average_response_time(ai=True),
             5.0
         )
+
+    @patch(
+        "backend.app.monitoring.alerts.send_metric_alert",
+        return_value=True
+    )
+    def test_api_response_time_alert(self, mock_alert):
+        alerts.last_alerts.clear()
+
+        try:
+            with (
+                patch.object(
+                    alerts.metrics,
+                    "get_server_error_count",
+                    return_value=0
+                ),
+                patch.object(
+                    alerts.metrics,
+                    "get_rsvp_error_count",
+                    return_value=0
+                ),
+                patch.object(
+                    alerts.metrics,
+                    "get_ai_failure_rate",
+                    return_value=0
+                ),
+                patch.object(
+                    alerts.metrics,
+                    "get_average_response_time",
+                    side_effect=lambda ai=False: 0 if ai else 4.0
+                )
+            ):
+                alerts.check_monitoring_thresholds()
+
+            mock_alert.assert_called_once_with(
+                "API average response time (5 minutes)",
+                "4.0 seconds",
+                "> 3 seconds"
+            )
+        finally:
+            alerts.last_alerts.clear()
 
 
 if __name__ == "__main__":

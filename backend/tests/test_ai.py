@@ -1,4 +1,3 @@
-
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import patch, Mock
@@ -6,7 +5,7 @@ from unittest.mock import patch, Mock
 import requests
 
 from backend.app.ai.recommendations import recommend_events
-from backend.app.ai.chatbot import answer_event_question, get_date_context
+from app.ai.chatbot import answer_event_question, get_date_context
 
 
 class RecommendationTests(unittest.TestCase):
@@ -54,7 +53,7 @@ class RecommendationTests(unittest.TestCase):
 
 class ChatbotTests(unittest.TestCase):
 
-    @patch("backend.app.ai.chatbot.requests.post")
+    @patch("app.ai.chatbot.requests.post")
     def test_chatbot_returns_gemini_answer(self, mock_post):
         mock_response = Mock()
         mock_response.json.return_value = {
@@ -84,6 +83,50 @@ class ChatbotTests(unittest.TestCase):
 
         self.assertEqual(result, "The event is at ADA University.")
 
+    @patch("app.ai.chatbot.requests.post")
+    def test_chatbot_excludes_past_events_from_prompt(self, mock_post):
+        past_date = (date.today() - timedelta(days=5)).isoformat()
+        future_date = (date.today() + timedelta(days=5)).isoformat()
+
+        events = [
+            {
+                "title": "Past Workshop",
+                "location": "ADA University",
+                "date": past_date
+            },
+            {
+                "title": "Upcoming Workshop",
+                "location": "ADA University",
+                "date": future_date
+            }
+        ]
+
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"text": "Upcoming event found."}]
+                    }
+                }
+            ]
+        }
+
+        mock_post.return_value = mock_response
+
+        answer_event_question(
+            "What upcoming events are available?",
+            events
+        )
+
+        prompt = (
+            mock_post.call_args.kwargs["json"]
+            ["contents"][0]["parts"][0]["text"]
+        )
+
+        self.assertNotIn("Past Workshop", prompt)
+        self.assertIn("Upcoming Workshop", prompt)
+
     def test_next_month_calculation(self):
         test_cases = [
             (
@@ -108,7 +151,7 @@ class ChatbotTests(unittest.TestCase):
 
         for test_datetime, expected_month, expected_start, expected_end in test_cases:
             with self.subTest(current_date=test_datetime):
-                with patch("backend.app.ai.chatbot.datetime") as mock_datetime:
+                with patch("app.ai.chatbot.datetime") as mock_datetime:
                     mock_datetime.now.return_value = test_datetime
 
                     result = get_date_context()
@@ -126,9 +169,9 @@ class ChatbotTests(unittest.TestCase):
                         expected_end
                     )
 
-    @patch("backend.app.ai.chatbot.requests.post")
+    @patch("app.ai.chatbot.requests.post")
     def test_chatbot_includes_date_context_in_prompt(self, mock_post):
-        with patch("backend.app.ai.chatbot.datetime") as mock_datetime:
+        with patch("app.ai.chatbot.datetime") as mock_datetime:
             mock_datetime.now.return_value = datetime(2026, 12, 25)
 
             mock_response = Mock()
@@ -159,7 +202,7 @@ class ChatbotTests(unittest.TestCase):
             self.assertIn("2027-01-01", prompt)
             self.assertIn("2027-01-31", prompt)
 
-    @patch("backend.app.ai.chatbot.requests.post")
+    @patch("app.ai.chatbot.requests.post")
     def test_chatbot_safe_fallback_on_error(self, mock_post):
         mock_post.side_effect = requests.Timeout()
 

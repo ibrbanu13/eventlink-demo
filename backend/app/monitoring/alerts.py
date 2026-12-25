@@ -28,6 +28,7 @@ def send_alert_if_needed(key, metric, value, threshold):
 
 def check_monitoring_thresholds():
 
+    # Server errors: more than 10 within 5 minutes
     server_errors = metrics.get_server_error_count()
 
     if server_errors > 10:
@@ -38,6 +39,7 @@ def check_monitoring_thresholds():
             "> 10"
         )
 
+    # RSVP errors: 5 or more within 1 minute
     rsvp_errors = metrics.get_rsvp_error_count()
 
     if rsvp_errors >= 5:
@@ -48,6 +50,7 @@ def check_monitoring_thresholds():
             ">= 5"
         )
 
+    # AI failure rate: more than 10% within 10 minutes
     ai_failure_rate = metrics.get_ai_failure_rate()
 
     if ai_failure_rate > 10:
@@ -58,6 +61,7 @@ def check_monitoring_thresholds():
             "> 10%"
         )
 
+    # AI average response time: more than 10 seconds
     ai_response_time = metrics.get_average_response_time(ai=True)
 
     if ai_response_time > 10:
@@ -68,7 +72,17 @@ def check_monitoring_thresholds():
             "> 10 seconds"
         )
 
-    logger.info("Monitoring thresholds checked.")
+    # API average response time: more than 3 seconds
+    api_response_time = metrics.get_average_response_time()
 
+    if api_response_time > 3:
+        send_alert_if_needed(
+            "api_response_time",
+            "API average response time (5 minutes)",
+            f"{api_response_time:.1f} seconds",
+            "> 3 seconds"
+        )
+
+    logger.info("Monitoring thresholds checked.")
 
 
