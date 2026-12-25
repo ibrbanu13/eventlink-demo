@@ -1,10 +1,12 @@
-
-import os
+﻿import os
 import logging
+from pathlib import Path
+
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parents[3]
+load_dotenv(BASE_DIR / ".env")
 
 logger = logging.getLogger("eventlink.telegram")
 
@@ -34,15 +36,18 @@ def send_telegram_alert(message: str) -> bool:
         return True
 
     except requests.RequestException as error:
-        logger.error("Failed to send Telegram alert: %s", error)
+        logger.error(
+            "Failed to send Telegram alert. Error type: %s",
+            type(error).__name__
+        )
         return False
 
 
-def send_metric_alert(metric: str, value: str, threshold: str):
+def send_metric_alert(metric: str, value: str, threshold: str) -> bool:
     """Send a monitoring alert with metric, value and threshold."""
 
     message = (
-        "🚨 EVENTLINK ALERT\n\n"
+        "\U0001F6A8 EVENTLINK ALERT\n\n"
         f"Metric: {metric}\n"
         f"Current value: {value}\n"
         f"Threshold: {threshold}"

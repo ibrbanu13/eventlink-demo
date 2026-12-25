@@ -1,0 +1,103 @@
+
+import unittest
+from datetime import date, timedelta
+from unittest.mock import patch, Mock
+
+import requests
+
+from backend.app.ai.recommendations import recommend_events
+from backend.app.ai.chatbot import answer_event_question
+
+
+class RecommendationTests(unittest.TestCase):
+
+    def test_recommendations_exclude_registered_events(self):
+        future_date = (date.today() + timedelta(days=5)).isoformat()
+
+        events = [
+            {"id": 1, "category": "Technology", "date": future_date},
+            {"id": 2, "category": "Technology", "date": future_date},
+        ]
+
+        rsvps = [{"user_id": 1, "event_id": 1}]
+
+        result = recommend_events(1, events, rsvps)
+
+        self.assertEqual([event["id"] for event in result], [2])
+
+    def test_recommendations_exclude_past_events(self):
+        past_date = (date.today() - timedelta(days=5)).isoformat()
+
+        events = [
+            {"id": 1, "category": "Technology", "date": past_date},
+        ]
+
+        rsvps = [{"user_id": 1, "event_id": 1}]
+
+        result = recommend_events(1, events, rsvps)
+
+        self.assertEqual(result, [])
+
+    def test_no_recommendations_without_rsvp_history(self):
+        events = [
+            {
+                "id": 1,
+                "category": "Technology",
+                "date": (date.today() + timedelta(days=5)).isoformat()
+            }
+        ]
+
+        result = recommend_events(1, events, [])
+
+        self.assertEqual(result, [])
+
+
+class ChatbotTests(unittest.TestCase):
+
+    @patch("backend.app.ai.chatbot.requests.post")
+    def test_chatbot_returns_gemini_answer(self, mock_post):
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"text": "The event is at ADA University."}]
+                    }
+                }
+            ]
+        }
+
+        mock_post.return_value = mock_response
+
+        events = [
+            {
+                "title": "AI Workshop",
+                "location": "ADA University",
+                "date": "2026-12-20"
+            }
+        ]
+
+        result = answer_event_question(
+            "Where is the workshop?",
+            events
+        )
+
+        self.assertEqual(result, "The event is at ADA University.")
+
+    @patch("backend.app.ai.chatbot.requests.post")
+    def test_chatbot_safe_fallback_on_error(self, mock_post):
+        mock_post.side_effect = requests.Timeout()
+
+        result = answer_event_question(
+            "Tell me about events",
+            []
+        )
+
+        self.assertEqual(
+            result,
+            "Sorry, I couldn't answer that right now. Please try again."
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
