@@ -1,9 +1,8 @@
-﻿
-import os
+﻿import os
 import time
 import calendar
 import requests
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from dotenv import load_dotenv
@@ -28,6 +27,34 @@ def get_event_value(event, key):
     if isinstance(event, dict):
         return event.get(key)
     return getattr(event, key, None)
+
+
+def is_upcoming_event(event):
+    event_date = get_event_value(event, "date")
+
+    if not event_date:
+        return False
+
+    try:
+        if isinstance(event_date, str):
+            event_date = datetime.fromisoformat(
+                event_date.replace("Z", "+00:00")
+            )
+
+        if isinstance(event_date, datetime):
+            event_date = event_date.date()
+
+        if not isinstance(event_date, date):
+            return False
+
+        current_date = datetime.now(
+            ZoneInfo("Asia/Baku")
+        ).date()
+
+        return event_date >= current_date
+
+    except (ValueError, TypeError):
+        return False
 
 
 def get_date_context():
@@ -69,6 +96,8 @@ def get_date_context():
 
 def answer_event_question(question, events):
     if not GEMINI_API_KEY:
+        metrics.record_ai_request(False, 0)
+        logger.error("AI request failed: Gemini API key is not configured.")
         return "The AI assistant is currently unavailable."
 
     if not question or not question.strip():
@@ -79,6 +108,9 @@ def answer_event_question(question, events):
     event_context = []
 
     for event in events:
+        if not is_upcoming_event(event):
+            continue
+
         event_context.append({
             "title": get_event_value(event, "title"),
             "description": get_event_value(event, "description"),

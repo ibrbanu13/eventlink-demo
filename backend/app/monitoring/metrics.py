@@ -1,4 +1,5 @@
-﻿import time
+﻿
+import time
 from collections import deque
 from threading import Lock
 
@@ -43,11 +44,12 @@ class MonitoringMetrics:
             self.response_times.append((time.time(), response_time))
 
     def count_recent(self, records, seconds):
-        now = time.time()
-        return sum(
-            1 for timestamp, _ in records
-            if now - timestamp <= seconds
-        )
+        with self.lock:
+            now = time.time()
+            return sum(
+                1 for timestamp, _ in records
+                if now - timestamp <= seconds
+            )
 
     def get_server_error_count(self):
         with self.lock:
