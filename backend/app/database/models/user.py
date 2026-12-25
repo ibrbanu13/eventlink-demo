@@ -17,6 +17,12 @@ class User(Base):
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    organizer_application_status = Column(
+        String(20),
+        nullable=True,
+        default=None
+    )
+
     organized_events = relationship(
         "Event",
         back_populates="organizer"
@@ -27,3 +33,9 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan"
     )
+
+    followed_clubs = relationship(
+    "Club",
+    secondary="club_followers",
+    back_populates="followers"
+)

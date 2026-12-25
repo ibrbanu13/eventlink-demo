@@ -143,10 +143,10 @@ def update_event(
         )
 
     # Only the event owner or an admin can update it
-    if event.organizer_id != current_user.id and current_user.role != "admin":
+    if current_user.role not in ["admin", "organizer"]:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You can only update your own events"
+            status_code=403,
+            detail="Not authorized"
         )
 
     update_data = event_data.model_dump(exclude_unset=True)
