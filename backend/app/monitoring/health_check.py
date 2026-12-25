@@ -1,5 +1,4 @@
-﻿
-import requests
+﻿import requests
 
 from backend.app.monitoring.logger import get_logger
 from backend.app.monitoring.alerts import send_alert_if_needed
@@ -23,15 +22,19 @@ def check_backend_health(url="http://127.0.0.1:8000/health"):
             return True
 
         consecutive_failures += 1
+        logger.warning(
+            "Backend returned status %s. Consecutive failures: %s",
+            response.status_code,
+            consecutive_failures
+        )
 
     except requests.RequestException as error:
         consecutive_failures += 1
-        logger.error("Backend health check error: %s", error)
-
-    logger.warning(
-        "Backend health check failed. Consecutive failures: %s",
-        consecutive_failures
-    )
+        logger.error(
+            "Backend health check error: %s. Consecutive failures: %s",
+            error,
+            consecutive_failures
+        )
 
     if consecutive_failures >= 3:
         send_alert_if_needed(
@@ -42,6 +45,3 @@ def check_backend_health(url="http://127.0.0.1:8000/health"):
         )
 
     return False
-
-
-
