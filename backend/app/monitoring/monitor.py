@@ -1,13 +1,16 @@
 ﻿import time
 
-from backend.app.monitoring.health_check import check_backend_health
+from backend.app.monitoring.health_check import (
+    check_backend_health,
+    check_database_connection
+)
 from backend.app.monitoring.logger import get_logger
 
 logger = get_logger("eventlink.monitor")
 
 
 def run_monitoring(interval=60):
-    """Run backend health checks periodically."""
+    """Run backend and database health checks periodically."""
 
     if interval <= 0:
         raise ValueError("Monitoring interval must be positive.")
@@ -17,6 +20,7 @@ def run_monitoring(interval=60):
     while True:
         try:
             check_backend_health()
+            check_database_connection()
 
         except Exception:
             logger.exception("Monitoring cycle failed.")
