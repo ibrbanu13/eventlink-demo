@@ -10,6 +10,7 @@ from app.schemas.event import EventResponse
 
 from app.ai.chatbot import answer_event_question
 from app.ai.recommendations import recommend_events
+from app.security import get_current_user
 
 
 router = APIRouter(prefix="/ai", tags=["AI"])
@@ -41,27 +42,22 @@ def chat_with_ai(
 
 # PERSONALIZED EVENT RECOMMENDATIONS
 @router.get(
-    "/recommendations/{user_id}",
+    "/recommendations",
     response_model=list[EventResponse]
 )
 def get_recommendations(
-    user_id: int,
     limit: int = Query(default=5, ge=1, le=20),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-
     events = db.query(Event).all()
-    rsvps = db.query(RSVP).filter(RSVP.user_id == user_id).all()
+
+    rsvps = db.query(RSVP).filter(
+        RSVP.user_id == current_user.id
+    ).all()
 
     recommendations = recommend_events(
-        user_id=user_id,
+        user_id=current_user.id,
         events=events,
         rsvps=rsvps,
         limit=limit
