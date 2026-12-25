@@ -8,9 +8,65 @@ from app.database.models.user import User
 from app.schemas.user import UserCreate, UserResponse
 from app.security import hash_password, require_role
 
+from app.schemas.user import (
+    UserCreate,
+    UserResponse,
+    OrganizerApplicationDecision,
+)
+
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
+# GET ALL sign in requests
+@router.get(
+    "/organizer-applications",
+    response_model=list[UserResponse]
+)
+def get_organizer_applications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("admin"))
+):
+    return (
+        db.query(User)
+        .filter(User.organizer_application_status == "pending")
+        .order_by(User.created_at.asc())
+        .all()
+    )
+
+# UPDATE sign in request of a user
+@router.patch(
+    "/organizer-applications/{user_id}",
+    response_model=UserResponse
+)
+def review_organizer_application(
+    user_id: int,
+    decision: OrganizerApplicationDecision,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("admin"))
+):
+    user = db.query(User).filter(User.id == user_id).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found"
+        )
+
+    if user.organizer_application_status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="This organizer application is no longer pending"
+        )
+
+    user.organizer_application_status = decision.decision
+
+    if decision.decision == "approved":
+        user.role = "organizer"
+
+    db.commit()
+    db.refresh(user)
+
+    return user
 
 # REGISTER a user
 @router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -30,7 +86,10 @@ def create_user(user_data: UserCreate, db: Session = Depends(get_db)):
         name=user_data.name,
         email=user_data.email,
         password_hash=hash_password(user_data.password),
-        role="student"
+        role="student",
+        organizer_application_status=(
+            "pending" if user_data.account_type == "organizer" else None
+        )
     )
 
     try:
