@@ -1,12 +1,12 @@
 
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch, Mock
 
 import requests
 
 from backend.app.ai.recommendations import recommend_events
-from backend.app.ai.chatbot import answer_event_question
+from backend.app.ai.chatbot import answer_event_question, get_date_context
 
 
 class RecommendationTests(unittest.TestCase):
@@ -83,6 +83,81 @@ class ChatbotTests(unittest.TestCase):
         )
 
         self.assertEqual(result, "The event is at ADA University.")
+
+    def test_next_month_calculation(self):
+        test_cases = [
+            (
+                datetime(2026, 12, 25),
+                "January 2027",
+                "2027-01-01",
+                "2027-01-31"
+            ),
+            (
+                datetime(2027, 1, 15),
+                "February 2027",
+                "2027-02-01",
+                "2027-02-28"
+            ),
+            (
+                datetime(2026, 11, 10),
+                "December 2026",
+                "2026-12-01",
+                "2026-12-31"
+            ),
+        ]
+
+        for test_datetime, expected_month, expected_start, expected_end in test_cases:
+            with self.subTest(current_date=test_datetime):
+                with patch("backend.app.ai.chatbot.datetime") as mock_datetime:
+                    mock_datetime.now.return_value = test_datetime
+
+                    result = get_date_context()
+
+                    self.assertEqual(
+                        result["next_month"],
+                        expected_month
+                    )
+                    self.assertEqual(
+                        result["next_month_start"],
+                        expected_start
+                    )
+                    self.assertEqual(
+                        result["next_month_end"],
+                        expected_end
+                    )
+
+    @patch("backend.app.ai.chatbot.requests.post")
+    def test_chatbot_includes_date_context_in_prompt(self, mock_post):
+        with patch("backend.app.ai.chatbot.datetime") as mock_datetime:
+            mock_datetime.now.return_value = datetime(2026, 12, 25)
+
+            mock_response = Mock()
+            mock_response.json.return_value = {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": "Test answer"}]
+                        }
+                    }
+                ]
+            }
+
+            mock_post.return_value = mock_response
+
+            answer_event_question(
+                "What events are happening next month?",
+                []
+            )
+
+            prompt = (
+                mock_post.call_args.kwargs["json"]
+                ["contents"][0]["parts"][0]["text"]
+            )
+
+            self.assertIn("Current date in Azerbaijan:", prompt)
+            self.assertIn("January 2027", prompt)
+            self.assertIn("2027-01-01", prompt)
+            self.assertIn("2027-01-31", prompt)
 
     @patch("backend.app.ai.chatbot.requests.post")
     def test_chatbot_safe_fallback_on_error(self, mock_post):

@@ -1,7 +1,10 @@
 ﻿
 import os
 import time
+import calendar
 import requests
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -27,12 +30,51 @@ def get_event_value(event, key):
     return getattr(event, key, None)
 
 
+def get_date_context():
+    current_date = datetime.now(
+        ZoneInfo("Asia/Baku")
+    ).date()
+
+    if current_date.month == 12:
+        next_month_year = current_date.year + 1
+        next_month = 1
+    else:
+        next_month_year = current_date.year
+        next_month = current_date.month + 1
+
+    last_day = calendar.monthrange(
+        next_month_year,
+        next_month
+    )[1]
+
+    next_month_start = current_date.replace(
+        year=next_month_year,
+        month=next_month,
+        day=1
+    )
+
+    next_month_end = next_month_start.replace(
+        day=last_day
+    )
+
+    next_month_name = next_month_start.strftime("%B %Y")
+
+    return {
+        "current_date": current_date.isoformat(),
+        "next_month": next_month_name,
+        "next_month_start": next_month_start.isoformat(),
+        "next_month_end": next_month_end.isoformat()
+    }
+
+
 def answer_event_question(question, events):
     if not GEMINI_API_KEY:
         return "The AI assistant is currently unavailable."
 
     if not question or not question.strip():
         return "Please enter a question."
+
+    date_context = get_date_context()
 
     event_context = []
 
@@ -47,9 +89,31 @@ def answer_event_question(question, events):
 
     prompt = f"""
 You are EventLink's student event assistant.
+
+Current date in Azerbaijan:
+{date_context["current_date"]}
+
+The exact next calendar month is:
+{date_context["next_month"]}
+
+Next month starts on:
+{date_context["next_month_start"]}
+
+Next month ends on:
+{date_context["next_month_end"]}
+
+IMPORTANT DATE RULES:
+- Use the provided Azerbaijan date as the reference for all relative dates.
+- "Next month" ALWAYS means the exact month and date range provided above.
+- Never calculate or guess the next month yourself.
+- Never interpret next month as the month after the provided next month.
+- Use the correct year.
+- Do not invent events or dates.
+
 Answer questions using ONLY the event information below.
-Do not invent events, dates, locations or details.
-If the information is unavailable, clearly say so.
+When asked about a date range, consider only events whose dates fall within that range.
+If no matching events exist, clearly say so.
+If information is unavailable, explain that politely.
 Be friendly, concise and helpful.
 
 Available events:
@@ -101,4 +165,3 @@ Student's question:
         logger.exception("AI request failed")
 
         return "Sorry, I couldn't answer that right now. Please try again."
-
