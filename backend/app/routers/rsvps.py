@@ -5,7 +5,11 @@ from app.database.connection import get_db
 from app.database.models.rsvp import RSVP
 from app.database.models.event import Event
 from app.database.models.user import User
+
 from app.schemas.rsvp import RSVPCreate, RSVPResponse
+
+from app.security import get_current_user
+from app.schemas.rsvp import RSVPAttendeeResponse
 
 
 router = APIRouter(prefix="/rsvps", tags=["RSVPs"])
@@ -113,8 +117,15 @@ def get_rsvp(rsvp_id: int, db: Session = Depends(get_db)):
 
 
 # GET all RSVPs for an event
-@router.get("/events/{event_id}/registrations", response_model=list[RSVPResponse])
-def get_event_rsvps(event_id: int, db: Session = Depends(get_db)):
+@router.get(
+    "/events/{event_id}/registrations",
+    response_model=list[RSVPAttendeeResponse]
+)
+def get_event_rsvps(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     event = db.query(Event).filter(Event.id == event_id).first()
 
     if event is None:
@@ -123,8 +134,39 @@ def get_event_rsvps(event_id: int, db: Session = Depends(get_db)):
             detail="Event not found"
         )
 
-    return db.query(RSVP).filter(RSVP.event_id == event_id).all()
+    # Admins can view every event's RSVP list.
+    # Organizers can only view RSVP lists for their own events.
+    if (
+        current_user.role != "admin"
+        and (
+            current_user.role != "organizer"
+            or event.organizer_id != current_user.id
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view these registrations"
+        )
 
+    registrations = (
+        db.query(RSVP, User.name, User.email)
+        .join(User, RSVP.user_id == User.id)
+        .filter(RSVP.event_id == event_id)
+        .all()
+    )
+
+    return [
+        {
+            "id": rsvp.id,
+            "user_id": rsvp.user_id,
+            "event_id": rsvp.event_id,
+            "status": rsvp.status,
+            "created_at": rsvp.created_at,
+            "name": name,
+            "email": email
+        }
+        for rsvp, name, email in registrations
+    ]
 
 # GET all RSVPs for a user
 @router.get("/users/{user_id}", response_model=list[RSVPResponse])
