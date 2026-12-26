@@ -5,8 +5,8 @@ from unittest.mock import patch, Mock
 
 import requests
 
-from backend.app.ai.recommendations import recommend_events
-from backend.app.ai.chatbot import answer_event_question, get_date_context
+from app.ai.recommendations import recommend_events
+from app.ai.chatbot import answer_event_question, get_date_context
 
 
 class RecommendationTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class RecommendationTests(unittest.TestCase):
 
 class ChatbotTests(unittest.TestCase):
 
-    @patch("backend.app.ai.chatbot.requests.post")
+    @patch("app.ai.chatbot.requests.post")
     def test_chatbot_returns_gemini_answer(self, mock_post):
         mock_response = Mock()
         mock_response.json.return_value = {
@@ -108,7 +108,7 @@ class ChatbotTests(unittest.TestCase):
 
         for test_datetime, expected_month, expected_start, expected_end in test_cases:
             with self.subTest(current_date=test_datetime):
-                with patch("backend.app.ai.chatbot.datetime") as mock_datetime:
+                with patch("app.ai.chatbot.datetime") as mock_datetime:
                     mock_datetime.now.return_value = test_datetime
 
                     result = get_date_context()
@@ -126,9 +126,9 @@ class ChatbotTests(unittest.TestCase):
                         expected_end
                     )
 
-    @patch("backend.app.ai.chatbot.requests.post")
+    @patch("app.ai.chatbot.requests.post")
     def test_chatbot_includes_date_context_in_prompt(self, mock_post):
-        with patch("backend.app.ai.chatbot.datetime") as mock_datetime:
+        with patch("app.ai.chatbot.datetime") as mock_datetime:
             mock_datetime.now.return_value = datetime(2026, 12, 25)
 
             mock_response = Mock()
@@ -159,7 +159,7 @@ class ChatbotTests(unittest.TestCase):
             self.assertIn("2027-01-01", prompt)
             self.assertIn("2027-01-31", prompt)
 
-    @patch("backend.app.ai.chatbot.requests.post")
+    @patch("app.ai.chatbot.requests.post")
     def test_chatbot_safe_fallback_on_error(self, mock_post):
         mock_post.side_effect = requests.Timeout()
 

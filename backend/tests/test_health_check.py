@@ -1,7 +1,7 @@
 ﻿import unittest
 from unittest.mock import patch, Mock
 
-from backend.app.monitoring import health_check
+from app.monitoring import health_check
 
 
 class HealthCheckTests(unittest.TestCase):
@@ -12,7 +12,7 @@ class HealthCheckTests(unittest.TestCase):
     def tearDown(self):
         health_check.consecutive_failures = 0
 
-    @patch("backend.app.monitoring.health_check.requests.get")
+    @patch("app.monitoring.health_check.requests.get")
     def test_successful_health_check(self, mock_get):
         mock_get.return_value = Mock(status_code=200)
 
@@ -21,7 +21,7 @@ class HealthCheckTests(unittest.TestCase):
         self.assertTrue(result)
         self.assertEqual(health_check.consecutive_failures, 0)
 
-    @patch("backend.app.monitoring.health_check.requests.get")
+    @patch("app.monitoring.health_check.requests.get")
     def test_failed_health_check_increments_counter(self, mock_get):
         mock_get.return_value = Mock(status_code=500)
 
@@ -30,8 +30,8 @@ class HealthCheckTests(unittest.TestCase):
         self.assertFalse(result)
         self.assertEqual(health_check.consecutive_failures, 1)
 
-    @patch("backend.app.monitoring.health_check.send_alert_if_needed")
-    @patch("backend.app.monitoring.health_check.requests.get")
+    @patch("app.monitoring.health_check.send_alert_if_needed")
+    @patch("app.monitoring.health_check.requests.get")
     def test_alert_after_three_consecutive_failures(
         self, mock_get, mock_alert
     ):

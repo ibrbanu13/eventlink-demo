@@ -1,9 +1,9 @@
 ﻿
 import time
 
-from backend.app.monitoring.metrics import metrics
-from backend.app.monitoring.telegram_alerts import send_metric_alert
-from backend.app.monitoring.logger import get_logger
+from app.monitoring.metrics import metrics
+from app.monitoring.telegram_alerts import send_metric_alert
+from app.monitoring.logger import get_logger
 
 logger = get_logger("eventlink.alerts")
 

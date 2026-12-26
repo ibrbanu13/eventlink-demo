@@ -1,7 +1,7 @@
 ﻿import requests
 
-from backend.app.monitoring.logger import get_logger
-from backend.app.monitoring.alerts import send_alert_if_needed
+from app.monitoring.logger import get_logger
+from app.monitoring.alerts import send_alert_if_needed
 
 logger = get_logger("eventlink.health")
 

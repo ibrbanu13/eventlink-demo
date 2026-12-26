@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from backend.app.monitoring.metrics import MonitoringMetrics
+from app.monitoring.metrics import MonitoringMetrics
 
 
 class MonitoringMetricsTests(unittest.TestCase):

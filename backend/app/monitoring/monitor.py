@@ -1,7 +1,7 @@
 ﻿import time
 
-from backend.app.monitoring.health_check import check_backend_health
-from backend.app.monitoring.logger import get_logger
+from app.monitoring.health_check import check_backend_health
+from app.monitoring.logger import get_logger
 
 logger = get_logger("eventlink.monitor")
 
